@@ -375,8 +375,20 @@ class CarLyrics(
     var onPlaceChange: (() -> Unit)? = null
     private var place: Boolean? = null
 
-    fun start() = car.start()
-    fun stop() = car.stop()
+    /**
+     * A seek holds the line where it is for [SEEK_HOLD_MS]: a new line puts a new title and cover in the session, so
+     * the notification is posted again, and Android redrew its player under the finger on the scrubber. The bar was
+     * left hidden, with the elapsed and total times drawn over each other, until the next song.
+     */
+    private var holdUntil = 0L
+    private val seeks = object : Player.Listener {
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) holdUntil = android.os.SystemClock.elapsedRealtime() + SEEK_HOLD_MS
+        }
+    }
+
+    fun start() { player.addListener(seeks); car.start() }
+    fun stop() { player.removeListener(seeks); car.stop() }
 
     private var songId: String? = null
     private var song: Song? = null
@@ -466,6 +478,7 @@ class CarLyrics(
     }
 
     private suspend fun tick() {
+        if (heldAfterSeek(android.os.SystemClock.elapsedRealtime(), holdUntil)) return
         val s = song ?: return
         val l = lyrics
         val settings = c.settings.current
@@ -508,6 +521,12 @@ class CarLyrics(
     }
 
     companion object {
+        /** How long the shown line stays put after a seek, so the notification isn't redrawn under the finger. */
+        const val SEEK_HOLD_MS = 1_500L
+
+        /** Whether a seek's hold ([SEEK_HOLD_MS], ending at [holdUntil]) still stands at [now]. */
+        fun heldAfterSeek(now: Long, holdUntil: Long): Boolean = now < holdUntil
+
         /** How much of a lyric the car's title takes before it wraps (PR #400's length), in cells: see [cells]. */
         const val TITLE_CELLS = 24
 
